@@ -131,7 +131,7 @@ contains
                 enddo
                 if(posTaken .eqv. .FALSE.) then
                     tagTotal = tagTotal +1
-                    if(tagTotal > size(foundedTags)) stop("Too many tags, max is 500")
+                    if(tagTotal > size(foundedTags)) stop ("Too many tags, max is 500")
                     foundedTags(tagTotal) = contentVector(i)
                     posTaken = .TRUE.
                 endif
@@ -550,7 +550,7 @@ contains
             nextLine = adjustL(nextLine)
             !print*, "nextLine = ", trim(nextLine)
             if(stat /= 0) then
-                nextLine = " "
+                nextLine = "eof_gl"
                 exit
             else if(nextLine(1:1) /= comment_Tag) then
                 !write(*,*) "nextLine = ", trim(nextLine)
@@ -559,6 +559,23 @@ contains
         end do
 
     end function getLine
+
+    !-----------------------------------------------------------------------------------------------
+    function has_Tag(dataTable, tagName) result(found)
+        implicit none
+        character(len=*), dimension(:,:), intent(in) :: dataTable
+        character(len=*),                 intent(in) :: tagName
+        logical :: found
+        integer :: i
+
+        found = .false.
+        do i = 1, size(dataTable, 2)
+            if (trim(dataTable(1, i)) == trim(tagName)) then
+                found = .true.
+                exit
+            end if
+        end do
+    end function has_Tag
 
 end module readFile_RF
 !! Local Variables:

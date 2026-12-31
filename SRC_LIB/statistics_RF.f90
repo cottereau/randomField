@@ -270,7 +270,7 @@ contains
         double complex  , dimension(:,:)  , pointer :: Sk_2D
         double complex  , dimension(:,:,:), pointer :: Sk_3D
         integer*8 plan
-        integer(kind=8) :: sizeDir, i, j, k
+        integer(kind=8) :: sizeDir, i, j, k, sizeDir1
 
         SkVec = (randFieldVec - avg)/stdDev; !Field normalization
 
@@ -359,7 +359,7 @@ contains
         else if (nDim == 3) then
             Sk_3D = Sk_3D * conjg(Sk_3D)
         else
-            stop("ERROR!!! Inside rebuild_Sk_FFT nDim not accepted")
+            stop ("ERROR!!! Inside rebuild_Sk_FFT nDim not accepted")
         end if
 
         !write(*,*) "After conj multiplication = ", real(SkVec(1:10))
@@ -384,14 +384,15 @@ contains
                 SkVec(1:xNStep(dir)) = sum((sum(Sk_3D, 1)/size(Sk_3D,1)), 1)/size(Sk_3D,2)
             end if
         else
-            stop("ERROR!!! Inside rebuild_Sk_FFT nDim not accepted")
+            stop ("ERROR!!! Inside rebuild_Sk_FFT nDim not accepted")
         end if
 
         !write(*,*) "After average = ", real(SkVec(1:10))
 
         !Reverting FFT
         !write(*,*) "Reverting FFT"
-        call dfftw_plan_dft_1d(plan, size(SkVec(1:xNStep(dir))), SkVec(1:xNStep(dir)), SkVec(1:xNStep(dir)), &
+        sizeDir1 = size(SkVec(1:xNStep(dir))) 
+        call dfftw_plan_dft_1d(plan, sizeDir1, SkVec(1:xNStep(dir)), SkVec(1:xNStep(dir)), &
             FFTW_BACKWARD, FFTW_ESTIMATE)
         call dfftw_execute_dft(plan, SkVec(1:xNStep(dir)), SkVec(1:xNStep(dir)))
         call dfftw_destroy_plan(plan)
@@ -429,15 +430,23 @@ contains
         !OUTPUT
         double precision, dimension(:), intent(out) :: corrL_out
         !LOCAL
-        integer :: i
+        integer :: i, pos
+        double precision :: R0, R1
 
+        !corrL = 2 * integral of R from 0 to its first zero (trapezoidal rule).
+        !Integrating over all the lags would only give the k = 0 ordinate of the spectrum,
+        !since the small errors of the tail add up over the whole domain.
         do i = 1, STA%nDim
-            corrL_out(i) = 2.0D0 * &
-                           (       &
-                           sum(STA%SkTot_Dir(STA%SkTot_Ind(i,1):STA%SkTot_Ind(i,2))) &
-                           -((STA%SkTot_Dir(STA%SkTot_Ind(i,1)) &
-                           + STA%SkTot_Dir(STA%SkTot_Ind(i,2)))/2.0D0) &
-                           )*STA%xStep(i)
+            corrL_out(i) = 0.0D0
+            do pos = int(STA%SkTot_Ind(i,1)), int(STA%SkTot_Ind(i,2)) - 1
+                R0 = STA%SkTot_Dir(pos)
+                R1 = STA%SkTot_Dir(pos+1)
+                if(R1 <= 0.0D0) then
+                    corrL_out(i) = corrL_out(i) + R0*R0/(R0-R1)*STA%xStep(i) !Triangle up to the zero
+                    exit
+                end if
+                corrL_out(i) = corrL_out(i) + (R0 + R1)*STA%xStep(i)
+            end do
         end do
 
     end subroutine rebuild_corrL

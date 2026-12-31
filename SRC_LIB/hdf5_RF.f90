@@ -9,6 +9,89 @@ module hdf5_RF
 contains
 
     !-----------------------------------------------------------------------------------------------
+    ! Writing one HDF5 file from all the processors of "comm". Every processor should call, in order:
+    ! h5open_f, open_shared_h5, create_shared_dset, h5dwrite_f, h5fclose_f, h5close_f, end_shared_h5,
+    ! without any other MPI communication in between.
+    !   Parallel HDF5 (default)      : collective writing (MPI-IO)
+    !   Serial HDF5 (RF_SERIAL_HDF5) : processors write in turns, by rank. The first one creates the file
+    !-----------------------------------------------------------------------------------------------
+    subroutine open_shared_h5(path, comm, file_id)
+        implicit none
+        character(len=*), intent(in) :: path
+        integer, intent(in) :: comm
+        integer(HID_T), intent(out) :: file_id
+        integer :: error, code
+#ifdef RF_SERIAL_HDF5
+        integer :: rang, token
+        integer, dimension(MPI_STATUS_SIZE) :: status
+
+        call MPI_COMM_RANK(comm, rang, code)
+        if(rang == 0) then
+            call h5fcreate_f(trim(path), H5F_ACC_TRUNC_F, file_id, error)
+        else
+            call MPI_RECV(token, 1, MPI_INTEGER, rang-1, 0, comm, status, code) !Wait for my turn
+            call h5fopen_f(trim(path), H5F_ACC_RDWR_F, file_id, error)
+        end if
+#else
+        integer(HID_T) :: plist_id
+
+        call h5pcreate_f(H5P_FILE_ACCESS_F, plist_id, error)
+        call h5pset_fapl_mpio_f(plist_id, comm, MPI_INFO_NULL, error)
+        call h5fcreate_f(trim(path), H5F_ACC_TRUNC_F, file_id, error, access_prp = plist_id)
+        call h5pclose_f(plist_id, code)
+#endif
+        if(error /= 0) then
+            write(*,*) "ERROR opening HDF5 file for writing: ", trim(path)
+            call MPI_ABORT(MPI_COMM_WORLD, 1, code)
+        end if
+    end subroutine open_shared_h5
+
+    !-----------------------------------------------------------------------------------------------
+    subroutine create_shared_dset(file_id, dsetname, type_id, filespace, comm, dset_id)
+        implicit none
+        integer(HID_T), intent(in) :: file_id, type_id, filespace
+        character(len=*), intent(in) :: dsetname
+        integer, intent(in) :: comm
+        integer(HID_T), intent(out) :: dset_id
+        integer :: error
+#ifdef RF_SERIAL_HDF5
+        integer :: rang, code
+
+        call MPI_COMM_RANK(comm, rang, code)
+        if(rang > 0) then
+            call h5dopen_f(file_id, trim(dsetname), dset_id, error)
+            return
+        end if
+#endif
+        call h5dcreate_f(file_id, trim(dsetname), type_id, filespace, dset_id, error)
+    end subroutine create_shared_dset
+
+    !-----------------------------------------------------------------------------------------------
+    subroutine set_shared_h5_xfer(plist_id)
+        implicit none
+        integer(HID_T), intent(in) :: plist_id
+#ifndef RF_SERIAL_HDF5
+        integer :: error
+
+        call h5pset_dxpl_mpio_f(plist_id, H5FD_MPIO_COLLECTIVE_F, error)
+#endif
+    end subroutine set_shared_h5_xfer
+
+    !-----------------------------------------------------------------------------------------------
+    subroutine end_shared_h5(comm)
+        implicit none
+        integer, intent(in) :: comm
+#ifdef RF_SERIAL_HDF5
+        integer :: rang, nb_procs, code
+
+        call MPI_COMM_RANK(comm, rang, code)
+        call MPI_COMM_SIZE(comm, nb_procs, code)
+        if(rang < nb_procs-1) call MPI_SEND(rang, 1, MPI_INTEGER, rang+1, 0, comm, code) !Next one's turn
+        call MPI_BARRIER(comm, code)
+#endif
+    end subroutine end_shared_h5
+
+    !-----------------------------------------------------------------------------------------------
     !-----------------------------------------------------------------------------------------------
     !-----------------------------------------------------------------------------------------------
     !-----------------------------------------------------------------------------------------------

@@ -61,7 +61,7 @@ contains
                 call write_HDF5_Unstr_per_proc(RDF%xPoints, RDF%randField, fileName, rang, trim(adjustL(folderPath))//"/h5", &
                                    communicator, labelsH5, indexesH5, HDF5Name=HDF5Name, HDF5FullPath=HDF5FullPath)
             case default
-                stop("hdf5 writing style not implemented")
+                stop ("hdf5 writing style not implemented")
         end select
 
         if(RDF%rang == 0) then
@@ -88,7 +88,7 @@ contains
                                         rang, trim(adjustL(folderPath))//"/xmf", &
                                         communicator, "../h5")
                 case default
-                    stop("hdf5/XMF writing style not implemented")
+                    stop ("hdf5/XMF writing style not implemented")
             end select
         end if
 
@@ -190,7 +190,7 @@ contains
         integer                        :: rank = 2      !Dataset rank (number of dimensions)
         integer(HSIZE_T), dimension(2) :: dims !Dataset dimensions
         integer                        :: error !Error flag
-        integer                        :: info, code
+        integer                        :: code
         integer(HSIZE_T), dimension(2) :: count
         integer(HSSIZE_T), dimension(2) :: offset
 
@@ -221,7 +221,6 @@ contains
             yDim = size(double_Data , 1)
         end if
 
-        info = MPI_INFO_NULL
 
         !Discovering needed global information
         call MPI_COMM_SIZE(communicator, nb_procs, code)
@@ -252,19 +251,14 @@ contains
         ySz = int(dims(1))
         xSz = int(dims(2))
         call h5open_f(error) ! Initialize FORTRAN interface.
-        call h5pcreate_f(H5P_FILE_ACCESS_F, plist_id, error) !creates property list (plist_id)
-        call h5pset_fapl_mpio_f(plist_id, communicator, info, error) !sets property list
-        call h5fcreate_f(fullPath, H5F_ACC_TRUNC_F, file_id, error, access_prp = plist_id) !create file with the property list (file_id)
-        call h5pclose_f(plist_id, error) !closes property list (plist_id)
+        call open_shared_h5(fullPath, communicator, file_id) !NEW file_id
         call h5screate_simple_f(rank, dims, filespace, error) ! Create the dataspace, the size of the whole table (filespace).
 
         !DEFINITION OF THE TYPE OF THE TABLE
         if(present(integer_Data)) then
-            call h5dcreate_f(file_id, dsetname, H5T_NATIVE_INTEGER, filespace, &
-                          dset_id, error) ! Appropriates the dataspace to the dataset (dset_id)
+            call create_shared_dset(file_id, dsetname, H5T_NATIVE_INTEGER, filespace, communicator, dset_id) ! Appropriates the dataspace to the dataset (dset_id)
         else
-            call h5dcreate_f(file_id, dsetname, H5T_NATIVE_DOUBLE, filespace, &
-                          dset_id, error) ! Appropriates the dataspace to the dataset (dset_id)
+            call create_shared_dset(file_id, dsetname, H5T_NATIVE_DOUBLE, filespace, communicator, dset_id) ! Appropriates the dataspace to the dataset (dset_id)
         end if
         call h5sclose_f(filespace, error) ! Closes the dataspace (it was already used (filespace)
 
@@ -280,7 +274,7 @@ contains
 
         ! Create property list for collective dataset write
         call h5pcreate_f(H5P_DATASET_XFER_F, plist_id, error)
-        call h5pset_dxpl_mpio_f(plist_id, H5FD_MPIO_COLLECTIVE_F, error)
+        call set_shared_h5_xfer(plist_id)
 
         !! Write the dataset collectively.
         if(present(integer_Data)) then
@@ -313,6 +307,7 @@ contains
 
         ! Close FORTRAN predefined datatypes.
         call h5close_f(error)
+        call end_shared_h5(communicator)
 
         !write(*,*) "fileHDF5Name = ", fileHDF5Name
         if(present(HDF5Name)) then
@@ -846,6 +841,7 @@ contains
         character(len=*)              , intent(in) :: XMF_Folder
         character(len=*)              , intent(in) :: H5_TO_XMF_Path, dsetname
 
+
         !LOCAL VARIABLES
         integer             :: i, file
         character (len=110) :: dimText;
@@ -868,9 +864,16 @@ contains
 
             !Writing Number of points in each Dimensions in the reverse order
             dimText = ""
-            do i = size(total_xNStep), 1, -1
-                dimText = trim(dimText)//" "//trim(numb2StringLong(total_xNStep(i)))
-            end do
+            !do i = size(total_xNStep), 1, -1
+            if(DIRECT_OUT) then
+                do i = size(total_xNStep), 1, -1
+                    dimText = trim(dimText)//" "//trim(numb2StringLong(total_xNStep(i)))
+                end do
+            else
+                do i = 1, size(total_xNStep)
+                    dimText = trim(dimText)//" "//trim(numb2StringLong(total_xNStep(i)))
+                end do
+            end if
             dimText = trim(adjustL(dimText))
 
             !Building file
@@ -900,15 +903,29 @@ contains
             end if
             write (file,'(3A)'     )'   <DataItem Name="origin" Format="XML" DataType="Float" &
                                         &Precision="8" Dimensions="',trim(numb2String(nDim)),'">'
-            if(nDim == 1) write (file,'(A,F25.10)'      )'    ', xMin(1)
-            if(nDim == 2) write (file,'(A,F25.10)'      )'    ', xMin(2), ' ', xMin(1)
-            if(nDim == 3) write (file,'(A,F25.10)'      )'    ', xMin(3), ' ', xMin(2), ' ', xMin(1)
+            if(DIRECT_OUT) then
+                if(nDim == 1) write (file,'(A,F25.10)'      )' ', xMin(1)
+                if(nDim == 2) write (file,'(A,F25.10)'      )' ', xMin(2), ' ', xMin(1)
+                if(nDim == 3) write (file,'(A,F25.10)'      )' ', xMin(3), ' ', xMin(2), ' ', xMin(1)
+            else
+                if(nDim == 1) write (file,'(A,F25.10)'      )' ', xMin(1)
+                if(nDim == 2) write (file,'(A,F25.10)'      )' ', xMin(1), ' ', xMin(2)
+                if(nDim == 3) write (file,'(A,F25.10)'      )' ', xMin(1), ' ', xMin(2), ' ', xMin(3)
+            end if
+
             write (file,'(A)'      )'   </DataItem>'
             write (file,'(3A)'     )'   <DataItem Name="step" Format="XML" DataType="Float" &
                                         &Precision="8" Dimensions="',trim(numb2String(nDim)),'">'
-            if(nDim == 1) write (file,'(A,F25.10)'      )'    ', xStep(1)
-            if(nDim == 2) write (file,'(A,F25.10)'      )'    ', xStep(2), ' ', xStep(1)
-            if(nDim == 3) write (file,'(A,F25.10)'      )'    ', xStep(3), ' ', xStep(2), ' ', xStep(1)
+            if(DIRECT_OUT) then
+                if(nDim == 1) write (file,'(A,F25.10)'      )' ', xStep(1)
+                if(nDim == 2) write (file,'(A,F25.10)'      )' ', xStep(2), ' ', xStep(1)
+                if(nDim == 3) write (file,'(A,F25.10)'      )' ', xStep(3), ' ', xStep(2), ' ', xStep(1)
+            else
+                if(nDim == 1) write (file,'(A,F25.10)'      )' ', xStep(1)
+                if(nDim == 2) write (file,'(A,F25.10)'      )' ', xStep(1), ' ', xStep(2)
+                if(nDim == 3) write (file,'(A,F25.10)'      )' ', xStep(1), ' ', xStep(2), ' ', xStep(3)
+            end if
+
             write (file,'(A)'      )'   </DataItem>'
             write (file,'(A)'     )'     </Geometry>'
 
@@ -1088,7 +1105,6 @@ contains
         integer                        :: rank, rank1D !Dataset rank (number of dimensions)
         integer(HSIZE_T), dimension(nDim) :: dims !Dataset dimensions
         integer                        :: error !Error flag
-        integer                        :: info
         integer(HSIZE_T) , dimension(nDim) :: countND
         integer(HSSIZE_T), dimension(nDim) :: offset
         integer(HSIZE_T) , dimension(1) :: count1D
@@ -1132,26 +1148,25 @@ contains
 
 
         !PREPARING ENVIROMENT
-        info = MPI_INFO_NULL
         rank = nDim
         countND = xNStep
         rank1D = 1
         count1D = product(int(xNStep_Glob,8))
-        dims = int(xNStep_Glob,8)
+        if(DIRECT_OUT) then
+            dims = int(xNStep_Glob,8)
+        else
+            dims = int(xNStep_Glob(size(xNStep_Glob):1:-1),8)
+        end if
         call wLog("dims = ")
         call wLog(int(dims))
 
         call wLog(" -> h5 creation")
         call h5open_f(error) ! Initialize FORTRAN interface.
-        call h5pcreate_f(H5P_FILE_ACCESS_F, plist_id, error) !NEW plist_id (for file)
-        !call h5pset_deflate_f(plist_id, 5, error) !Activates Compression  TO DO
-        call h5pset_fapl_mpio_f(plist_id, loc_Comm, info, error) !SET plist to MPI (for file)
-        call h5fcreate_f(fullPath, H5F_ACC_TRUNC_F, file_id, error, access_prp = plist_id) !NEW file_id
-        call h5pclose_f(plist_id, error) !CLOSE plist_id
+        call open_shared_h5(fullPath, loc_Comm, file_id) !NEW file_id
 
 
         call h5screate_simple_f(rank, dims, filespace, error) !NEW filespace (the size of the whole table)
-        call h5dcreate_f(file_id, dsetname, H5T_NATIVE_DOUBLE, filespace, dset_id, error) !NEW dset_id
+        call create_shared_dset(file_id, dsetname, H5T_NATIVE_DOUBLE, filespace, loc_Comm, dset_id) !NEW dset_id
         call h5sclose_f(filespace, error) !CLOSE filespace
 
 
@@ -1159,7 +1174,10 @@ contains
         call wLog("Parallel writing (localization topology)")
         countND = maxPos - minPos + 1
         offset = origin - 1
-        !dims   = countND
+        if(.not. DIRECT_OUT) then
+            countND = countND(size(countND):1:-1)
+            offset  = offset(size(offset):1:-1)
+        end if
         call wLog("minPos")
         call wLog(int(minPos))
         call wLog("maxPos")
@@ -1188,21 +1206,37 @@ contains
 
         ! Create property list for collective dataset write
         call h5pcreate_f(H5P_DATASET_XFER_F, plist_id, error) !NEW plist_id (for dataset)
-        call h5pset_dxpl_mpio_f(plist_id, H5FD_MPIO_COLLECTIVE_F, error) !SET plist to MPI (for dataset)
+        call set_shared_h5_xfer(plist_id) !SET plist to MPI (for dataset)
 
         ! Putting data in a contiguous vector
         allocate(randFieldLinear(product(int(countND,8))))
 
 
         if(nDim == 2) then
+            if(DIRECT_OUT) then
             !randFieldLinear = pack(RF_2D(minPos(1):maxPos(1),minPos(2):maxPos(2)), .true.)
             randFieldLinear = reshape(RF_2D(minPos(1):maxPos(1),minPos(2):maxPos(2)), &
+                                      [product(maxPos-minPos+1)])
+            else
+            randFieldLinear = reshape( &
+                              reshape(RF_2D(minPos(1):maxPos(1),minPos(2):maxPos(2)), &
+                                      shape =[maxPos(2)-minPos(2)+1,maxPos(1)-minPos(1)+1], &
+                                      order =[2,1] ), &
                               [product(maxPos-minPos+1)])
+            end if
 
         else if (nDim == 3) then
+            if(DIRECT_OUT) then
             !randFieldLinear = pack(RF_3D(minPos(1):maxPos(1),minPos(2):maxPos(2),minPos(3):maxPos(3)), .true.)
             randFieldLinear = reshape(RF_3D(minPos(1):maxPos(1),minPos(2):maxPos(2),minPos(3):maxPos(3)), &
+                                      [product(maxPos-minPos+1)])
+            else
+            randFieldLinear = reshape( &
+                              reshape(RF_3D(minPos(1):maxPos(1),minPos(2):maxPos(2),minPos(3):maxPos(3)), &
+                                      shape =[maxPos(3)-minPos(3)+1, maxPos(2)-minPos(2)+1,maxPos(1)-minPos(1)+1], &
+                                      order =[3,2,1] ), &
                               [product(maxPos-minPos+1)])
+            end if
 
         end if
 
@@ -1227,6 +1261,7 @@ contains
 
         ! Close FORTRAN predefined datatypes.
         call h5close_f(error)
+        call end_shared_h5(loc_Comm)
 
         !write(*,*) "fileHDF5Name = ", fileHDF5Name
         !if(present(HDF5Name)) then
@@ -1277,7 +1312,6 @@ contains
         integer                        :: rank, rank1D !Dataset rank (number of dimensions)
         integer(HSIZE_T), dimension(MSH%nDim) :: dims !Dataset dimensions
         integer                        :: error !Error flag
-        integer                        :: info
         integer(HSIZE_T) , dimension(MSH%nDim) :: countND
         integer(HSSIZE_T), dimension(MSH%nDim) :: offset
         integer(HSIZE_T) , dimension(1) :: count1D
@@ -1306,7 +1340,6 @@ contains
 
 
         !PREPARING ENVIROMENT
-        info = MPI_INFO_NULL
         rank = MSH%nDim
         countND = MSH%xNStep
         rank1D = 1
@@ -1330,15 +1363,11 @@ contains
 
         call wLog(" -> h5 creation")
         call h5open_f(error) ! Initialize FORTRAN interface.
-        call h5pcreate_f(H5P_FILE_ACCESS_F, plist_id, error) !NEW plist_id (for file)
-        !call h5pset_deflate_f(plist_id, 5, error) !Activates Compression  TO DO
-        call h5pset_fapl_mpio_f(plist_id, communicator, info, error) !SET plist to MPI (for file)
-        call h5fcreate_f(fullPath, H5F_ACC_TRUNC_F, file_id, error, access_prp = plist_id) !NEW file_id
-        call h5pclose_f(plist_id, error) !CLOSE plist_id
+        call open_shared_h5(fullPath, communicator, file_id) !NEW file_id
 
         if(writeDataSet)then
             call h5screate_simple_f(rank, dims, filespace, error) !NEW filespace (the size of the whole table)
-            call h5dcreate_f(file_id, dsetname, H5T_NATIVE_DOUBLE, filespace, dset_id, error) !NEW dset_id
+            call create_shared_dset(file_id, dsetname, H5T_NATIVE_DOUBLE, filespace, communicator, dset_id) !NEW dset_id
             call h5sclose_f(filespace, error) !CLOSE filespace
 
             if(localization) then
@@ -1397,7 +1426,7 @@ contains
 
             ! Create property list for collective dataset write
             call h5pcreate_f(H5P_DATASET_XFER_F, plist_id, error) !NEW plist_id (for dataset)
-            call h5pset_dxpl_mpio_f(plist_id, H5FD_MPIO_COLLECTIVE_F, error) !SET plist to MPI (for dataset)
+            call set_shared_h5_xfer(plist_id) !SET plist to MPI (for dataset)
 
             if(localization) then
 
@@ -1454,6 +1483,7 @@ contains
 
         ! Close FORTRAN predefined datatypes.
         call h5close_f(error)
+        call end_shared_h5(communicator)
 
         !write(*,*) "fileHDF5Name = ", fileHDF5Name
         if(present(HDF5Name)) then
@@ -1848,10 +1878,11 @@ contains
     !-----------------------------------------------------------------------------------------------
     !-----------------------------------------------------------------------------------------------
     !-----------------------------------------------------------------------------------------------
-    subroutine write_stat_input(filePath, h5_path)
+    subroutine write_stat_input(filePath, h5_path, calculateCorrL, deleteSampleAfterStatistics)
         implicit none
         !INPUT
-        character(len=*) :: filePath, h5_path
+        character(len=*), intent(in) :: filePath, h5_path
+        integer, intent (in) :: calculateCorrL, deleteSampleAfterStatistics
         !LOCAL
         integer :: fileId
 
@@ -1860,8 +1891,8 @@ contains
         open (unit = fileId , file = filePath, action = 'write')
 
         write(fileId,"(A)") '1 #Number of Samples'
-        write(fileId,"(A)") '1 #Calculate Correlation Legth'
-        write(fileId,"(A)") '1 #Delete Sample In The End'
+        write(fileId,"(I1,A)") calculateCorrL, ' #Calculate Correlation Legth'
+        write(fileId,"(I1,A)") deleteSampleAfterStatistics, ' #Delete Sample In The End'
         write(fileId,"(A)") '"'//trim(adjustL(h5_path))//'"'
 
         close(fileId)

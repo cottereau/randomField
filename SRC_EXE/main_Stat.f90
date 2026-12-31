@@ -142,7 +142,7 @@ program main_Stat
 
             call h5open_f(hdferr) ! Initialize FORTRAN interface.
             call h5fopen_f(trim(resPath), H5F_ACC_RDONLY_F, file_id, hdferr) !Open File
-            if(hdferr /= 0) stop("ERROR OPENING FILE")
+            if(hdferr /= 0) stop ("ERROR OPENING FILE")
             !write(*,*) "hdferr = ", hdferr
 
             !READING SCALARS----------------------------
@@ -349,12 +349,12 @@ program main_Stat
                 ratio = ceiling(dble(nPoints)/dble(nBlocks))
                 !write(*,*) "ratio = ", ratio
 
-                where(nPoints/nBlocks > 200) nBlocks = nBlocks + 1
+                where(ratio > 200) nBlocks = nBlocks + 1
                 !write(*,*) "nBlocks = ", nBlocks
 
                 ratio = ceiling(dble(nPoints)/dble(nBlocks))
 
-                if(all(ratio < 200)) nFieldsOK = .true.
+                if(all(ratio <= 200)) nFieldsOK = .true.
             end do
 
             nBlocksIdeal = nBlocks
@@ -364,6 +364,7 @@ program main_Stat
 
             np_total = STA%nb_procs
             vol_surf_factor_temp = 0D0
+            vol_surf_factor = 0D0
 
             np_start = ceiling(0.9*np_total)
             np_end   = np_total
@@ -475,7 +476,7 @@ program main_Stat
             write(*,*) "Error inside 'set_procPerDim_2', dimensions are not compatible"
             write(*,*) "size(procPerDim) = ", size(procPerDim)
             write(*,*) "MSH%nDim         = ", STA%nDim
-            stop(" ")
+            stop (" ")
         end if
 
 
@@ -553,7 +554,7 @@ program main_Stat
             if(STA%rang == 0) write(*,*) " Searching for file: ",resPath
             call h5open_f(hdferr) ! Initialize FORTRAN interface.
             call h5fopen_f(trim(resPath), H5F_ACC_RDONLY_F, file_id, hdferr) !Open File
-            if(hdferr /= 0) stop("ERROR OPENING FILE inside read_RF_h5_File_Table")
+            if(hdferr /= 0) stop ("ERROR OPENING FILE inside read_RF_h5_File_Table")
             !write(*,*) "hdferr = ", hdferr
 
             !Allocating Vectors
@@ -571,7 +572,7 @@ program main_Stat
             !write(*,*) " locShape = ", locShape
             !write(*,*) " offset   = ", offset
             !write(*,*) " locDims  = ", locDims
-            !For hyperslab lecture
+            !For hyperslab reading
             !IN
             !if(STA%independent) then
                 call h5sselect_hyperslab_f(space_id, H5S_SELECT_SET_F, offset, locDims, hdferr) !Select Hyperslab IN
