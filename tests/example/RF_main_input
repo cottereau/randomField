@@ -1,0 +1,11 @@
+$application 1
+$timeFolder 0
+$calculateCorrL 1
+$deleteSampleAfterStatistics 0
+
+$nSamples 1
+
+$mesh_input_1 "./mesh_input"
+$gen_input_1  "./gen_input"
+$out_folder_1 "./results"
+$out_name_1   "example"

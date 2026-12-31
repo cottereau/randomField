@@ -1,0 +1,6 @@
+$$nDim 3
+$$meshMod 1
+$Min   $Max    $pointsPerCorrL
+0.0    200.0   5
+0.0    200.0   5
+0.0    200.0   5

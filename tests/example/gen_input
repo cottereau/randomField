@@ -1,0 +1,12 @@
+$$nDim 3
+$$Nmc 1
+$$corrMod 1
+$$margiFirst 1
+$$localizationLevel 1
+$nFields 1 1 1
+$corrL 10.0 10.0 10.0
+$$fieldAvg 100.0
+$$fieldVar 25.0
+$$method 4
+$$seedStart 1
+$overlap 5.0 5.0 5.0
