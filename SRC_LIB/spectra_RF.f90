@@ -50,17 +50,15 @@ contains
                 kMax(:) = 12.0D0
 
             case(cm_KARMAN)
+                a = 2.0d0 * sqrt(PI) * exp(log_gamma(nu + 0.5d0) - log_gamma(nu))
                 select case(nDim)
                     case(1)
-                        a = 2.0d0 * sqrt(PI) * exp(log_gamma(nu + 0.5d0) - log_gamma(nu))
                         val = a * sqrt(max(1.0d0, (0.01d0)**(-1.0d0/max(0.05d0, nu)) - 1.0d0))
                         kMax(:) = max(8.0d0, min(val, 80.0d0))
                     case(2)
-                        a = 2.0d0 * sqrt(max(0.01d0, nu))
                         val = a * sqrt(max(1.0d0, (0.01d0)**(-1.0d0/max(0.05d0, nu)) - 1.0d0))
                         kMax(:) = max(8.0d0, min(val, 50.0d0))
                     case(3)
-                        a = (6.0d0 * sqrt(PI) * exp(log_gamma(nu + 1.5d0) - log_gamma(nu)))**(1.0d0/3.0d0)
                         val = a * sqrt(max(1.0d0, (0.01d0)**(-1.0d0/max(0.05d0, nu + 0.5d0)) - 1.0d0))
                         kMax(:) = max(8.0d0, min(val, 40.0d0))
                 end select
@@ -70,9 +68,9 @@ contains
                     case(1)
                         kMax(:) = 50.0D0
                     case(2)
-                        kMax(:) = 14.14D0
+                        kMax(:) = 20.0D0
                     case(3)
-                        kMax(:) = 14.0D0
+                        kMax(:) = 15.41D0
                 end select
 
             case(cm_POWERLAW)
@@ -80,9 +78,9 @@ contains
                     case(1)
                         kMax(:) = 10.43D0
                     case(2)
-                        kMax(:) = 7.5D0
+                        kMax(:) = 11.78D0
                     case(3)
-                        kMax(:) = 6.13D0
+                        kMax(:) = 7.24D0
                 end select
 
             case(cm_LOWPASS)
@@ -90,7 +88,7 @@ contains
                     case(1)
                         kMax(:) = PI
                     case(2)
-                        kMax(:) = 2.0D0
+                        kMax(:) = 4.0D0
                     case(3)
                         kMax(:) = 1.5D0 * PI
                 end select
@@ -98,9 +96,9 @@ contains
             case(cm_TRIANGULAR)
                 select case(nDim)
                     case(1)
-                        kMax(:) = PI
+                        kMax(:) = 2.0D0 * PI
                     case(2)
-                        kMax(:) = 1.5D0 * PI
+                        kMax(:) = 6.0D0
                     case(3)
                         kMax(:) = 2.0D0 * PI
                 end select
@@ -283,6 +281,9 @@ contains
         call wLog("RDF%corrMod")
         call wLog(RDF%corrMod)
 
+        !corrL is the integral of the correlation from -infinity to +infinity along an axis,
+        !that is, twice the integral from 0 to infinity. The constants "a" below come from it.
+        !Exceptions: cosine (no finite integral) and monodisperse (corrL is the unit of sphere_D).
         select case(RDF%corrMod)
 
             case(cm_GAUSSIAN)
@@ -306,58 +307,49 @@ contains
                 call wLog("cm_KARMAN")
                 nu = RDF%hurst_nu
                 if(nu <= 0.0d0) nu = 0.5d0
+                a = 2.0d0 * sqrt(PI) * exp(log_gamma(nu + 0.5d0) - log_gamma(nu))
 
                 select case(RDF%nDim)
                     case(1)
-                        a = 2.0d0 * sqrt(PI) * exp(log_gamma(nu + 0.5d0) - log_gamma(nu))
                         prefactor = corrL(1) / (2.0d0 * PI)
-                        RDF%SkVec(:) = prefactor / ((1.0d0 + (z_k(:)/a)**2.0D0)**(nu + 0.5d0))
                     case(2)
-                        a = 2.0d0 * sqrt(nu)
-                        prefactor = prod_corrL / (4.0d0 * PI)
-                        RDF%SkVec(:) = prefactor / ((1.0d0 + (z_k(:)/a)**2.0D0)**(nu + 1.0d0))
+                        prefactor = prod_corrL * nu / (PI * a**2)
                     case(3)
-                        a = (6.0d0 * sqrt(PI) * exp(log_gamma(nu + 1.5d0) - log_gamma(nu)))**(1.0d0/3.0d0)
-                        prefactor = prod_corrL / (6.0d0 * PI**2)
-                        RDF%SkVec(:) = prefactor / ((1.0d0 + (z_k(:)/a)**2.0D0)**(nu + 1.5d0))
+                        prefactor = prod_corrL * exp(log_gamma(nu + 1.5d0) - log_gamma(nu)) / (PI**1.5d0 * a**3)
                 end select
+                RDF%SkVec(:) = prefactor / ((1.0d0 + (z_k(:)/a)**2.0D0)**(nu + RDF%nDim/2.0d0))
 
             case(cm_EXPONENTIAL)
                 call wLog("cm_EXPONENTIAL")
+                a = 2.0d0
                 select case(RDF%nDim)
                     case(1)
-                        a = 2.0d0
-                        prefactor = corrL(1) / (2.0d0 * PI)
-                        RDF%SkVec(:) = prefactor / (1.0d0 + (z_k(:)/a)**2.0D0)
+                        prefactor = corrL(1) / (PI * a)
                     case(2)
-                        a = sqrt(2.0d0)
-                        prefactor = prod_corrL / (4.0d0 * PI)
-                        RDF%SkVec(:) = prefactor / ((1.0d0 + (z_k(:)/a)**2.0D0)**1.5d0)
+                        prefactor = prod_corrL / (2.0d0 * PI * a**2)
                     case(3)
-                        a = 6.0d0**(1.0d0/3.0d0)
-                        prefactor = prod_corrL / (6.0d0 * PI**2)
-                        RDF%SkVec(:) = prefactor / ((1.0d0 + (z_k(:)/a)**2.0D0)**2.0d0)
+                        prefactor = prod_corrL / (PI**2 * a**3)
                 end select
+                RDF%SkVec(:) = prefactor / ((1.0d0 + (z_k(:)/a)**2.0D0)**((RDF%nDim + 1)/2.0d0))
 
             case(cm_POWERLAW)
                 call wLog("cm_POWERLAW")
+                a = PI / 2.0d0
                 select case(RDF%nDim)
                     case(1)
-                        a = PI / 2.0d0
-                        prefactor = corrL(1) / (2.0d0 * PI)
+                        prefactor = corrL(1) / (4.0d0 * a)
                         RDF%SkVec(:) = prefactor * (1.0d0 + z_k(:)/a) * exp(-z_k(:)/a)
                     case(2)
-                        prefactor = prod_corrL / (4.0d0 * PI)
+                        prefactor = prod_corrL / (4.0d0 * PI * a**2)
                         do j = 1, size(RDF%SkVec, 1)
                             if (z_k(j) < 1.0d-8) then
                                 RDF%SkVec(j) = prefactor
                             else
-                                RDF%SkVec(j) = prefactor * z_k(j) * BESSK1(z_k(j))
+                                RDF%SkVec(j) = prefactor * z_k(j)/a * BESSK1(z_k(j)/a)
                             end if
                         end do
                     case(3)
-                        a = (3.0d0 * PI / 4.0d0)**(1.0d0/3.0d0)
-                        prefactor = prod_corrL / (6.0d0 * PI**2)
+                        prefactor = prod_corrL / (8.0d0 * PI * a**3)
                         RDF%SkVec(:) = prefactor * exp(-z_k(:)/a)
                 end select
 
@@ -367,35 +359,31 @@ contains
                 select case(RDF%nDim)
                     case(1)
                         a = PI
-                        prefactor = corrL(1) / (2.0d0 * PI)
-                        where (z_k(:) <= a) RDF%SkVec(:) = prefactor
+                        prefactor = corrL(1) / (2.0d0 * a)
                     case(2)
-                        a = 2.0d0
-                        prefactor = prod_corrL / (2.0d0 * PI**2)
-                        where (z_k(:) <= a) RDF%SkVec(:) = prefactor
+                        a = 4.0d0
+                        prefactor = prod_corrL / (PI * a**2)
                     case(3)
                         a = 1.5d0 * PI
-                        prefactor = (2.0d0 * prod_corrL) / (9.0d0 * PI**4)
-                        where (z_k(:) <= a) RDF%SkVec(:) = prefactor
+                        prefactor = 3.0d0 * prod_corrL / (4.0d0 * PI * a**3)
                 end select
+                where (z_k(:) <= a) RDF%SkVec(:) = prefactor
 
             case(cm_TRIANGULAR)
                 call wLog("cm_TRIANGULAR")
                 RDF%SkVec(:) = 0.0d0
                 select case(RDF%nDim)
                     case(1)
-                        a = PI
-                        prefactor = corrL(1) / (2.0d0 * PI)
-                        where (z_k(:) <= a) RDF%SkVec(:) = prefactor * (1.0d0 - z_k(:)/a)
+                        a = 2.0d0 * PI
+                        prefactor = corrL(1) / a
                     case(2)
-                        a = 1.5d0 * PI
-                        prefactor = prod_corrL / (2.0d0 * PI**2)
-                        where (z_k(:) <= a) RDF%SkVec(:) = prefactor * (1.0d0 - z_k(:)/a)
+                        a = 6.0d0
+                        prefactor = 3.0d0 * prod_corrL / (PI * a**2)
                     case(3)
                         a = 2.0d0 * PI
-                        prefactor = (3.0d0 * prod_corrL) / (8.0d0 * PI**4)
-                        where (z_k(:) <= a) RDF%SkVec(:) = prefactor * (1.0d0 - z_k(:)/a)
+                        prefactor = 3.0d0 * prod_corrL / (PI * a**3)
                 end select
+                where (z_k(:) <= a) RDF%SkVec(:) = prefactor * (1.0d0 - z_k(:)/a)
 
             case(cm_MONODISPERSE)
                 call wLog("cm_MONODISPERSE")
@@ -507,7 +495,7 @@ contains
 
                     denom = 4.0d0 * mu**4 + k_val**4
                     I_cos = mu * (2.0d0 * mu**2 + k_val**2) / denom
-                    I_sin = k_val * (2.0d0 * mu**2 - k_val**2) / denom
+                    I_sin = k_val**3 / denom
 
                     if (k_val < 1.0d-8) then
                         dh = 4.0d0 * PI * A * (D * I_cos + I_sin)

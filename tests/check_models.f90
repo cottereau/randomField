@@ -171,7 +171,8 @@ contains
     end subroutine check
 
     !-------------------------------------------------------------------------------------------
-    ! Exact correlation at the distance r (in correlation lengths)
+    ! Exact correlation at the distance r (in correlation lengths). Twice its integral from 0 to
+    ! infinity is 1, except for the cosine and monodisperse models
     !-------------------------------------------------------------------------------------------
     function exactR(m, r) result(val)
         integer, intent(in) :: m
@@ -179,7 +180,6 @@ contains
         double precision :: val, x, k, w, num, den, kEnd, S
         integer :: i
         integer, parameter :: nk = 20000
-        double precision, parameter :: aExp(3) = [2d0, 1.4142135623730951d0, 1.8171205928321397d0]
 
         val = 1d0
         if(r <= 0d0) return
@@ -187,21 +187,19 @@ contains
             case(cm_GAUSSIAN)
                 val = exp(-PI*r**2)
             case(cm_KARMAN) !nu = 1.5
-                if(nDim == 2) x = 2d0*sqrt(1.5d0)*r
-                if(nDim == 3) x = (6d0*sqrt(PI)*gamma(3d0)/gamma(1.5d0))**(1d0/3d0)*r
+                x = 4d0*r
                 val = (1d0 + x)*exp(-x)
             case(cm_EXPONENTIAL)
-                val = exp(-aExp(nDim)*r)
+                val = exp(-2d0*r)
             case(cm_POWERLAW)
-                x = r
-                if(nDim == 3) x = (3d0*PI/4d0)**(1d0/3d0)*r
+                x = PI/2d0*r
                 val = 1d0/(1d0 + x**2)**2
             case(cm_LOWPASS)
-                if(nDim == 2) val = 2d0*bessel_j1(2d0*r)/(2d0*r)
+                if(nDim == 2) val = 2d0*bessel_j1(4d0*r)/(4d0*r)
                 x = 1.5d0*PI*r
                 if(nDim == 3) val = 3d0*(sin(x) - x*cos(x))/x**3
             case(cm_TRIANGULAR, cm_MONODISPERSE) !Radial transform of the spectrum
-                kEnd = merge(1.5d0*PI, 2d0*PI, nDim == 2)
+                kEnd = merge(6d0, 2d0*PI, nDim == 2)
                 if(m == cm_MONODISPERSE) kEnd = 200d0
                 num = 0d0; den = 0d0
                 do i = 1, nk

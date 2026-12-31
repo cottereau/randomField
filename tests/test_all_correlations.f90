@@ -82,6 +82,13 @@ program test_all_correlations
             write(*,*) "  [OK] Verlet-Weis PSD is non-negative and finite at high density"
         end if
 
+        ! Verlet-Weis spectrum against values from an independent numerical integration of the tail
+        psd_val = eval_monodisperse_psd(2d0, 3, 0.3d0, 1.5d0, .true.)/eval_monodisperse_psd(0.5d0, 3, 0.3d0, 1.5d0, .true.)
+        if (abs(psd_val - 0.672221d0) > 1d-5) then
+            write(*,*) "FAILED: Verlet-Weis spectrum, S(2)/S(0.5) = ", psd_val, " instead of 0.672221"
+            all_tests_passed = .false.
+        end if
+
         ! Sweep wavenumbers and verify positivity
         n_steps = 200
         allocate(kgrid(n_steps), psdgrid(n_steps))
@@ -186,6 +193,49 @@ program test_all_correlations
             deallocate(test_rdf%kMax, test_rdf%kDelta, test_rdf%kNStep, test_rdf%xRange)
         end do
     end do
+
+    ! -------------------------------------------------------------
+    ! TEST 4b: corrL is twice the integral of the correlation from 0 to infinity
+    ! (calculated from the spectrum, not for the cosine and monodisperse models)
+    ! -------------------------------------------------------------
+    block
+        integer, parameter :: nk = 100000
+        double precision :: k(nk), dk(nk), length, nus(3)
+        integer :: inu
+        nus = [0.3d0, 0.5d0, 1.5d0]
+        do i = 1, nk
+            length = (i - 0.5d0)/nk
+            k(i)  = 10d0*length/(1d0 - length)
+            dk(i) = 10d0/(1d0 - length)**2/nk
+        end do
+        do mod_idx = 1, 8
+            if(models(mod_idx) == cm_COS .or. models(mod_idx) == cm_MONODISPERSE) cycle
+            do d = 1, 3
+                do inu = 1, merge(3, 1, models(mod_idx) == cm_KARMAN)
+                    test_rdf%nDim = d
+                    test_rdf%corrMod = models(mod_idx)
+                    test_rdf%hurst_nu = nus(inu)
+                    allocate(test_rdf%kPoints(d, nk))
+                    test_rdf%kPoints = 0d0
+                    test_rdf%kPoints(1,:) = k
+                    call set_SkVec(test_rdf)
+                    associate(Sk => test_rdf%SkVec)
+                        if(d == 1) length = acos(-1d0)*Sk(1)/sum(Sk*dk)
+                        if(d == 2) length = 2d0*sum(Sk*dk)/sum(Sk*k*dk)
+                        if(d == 3) length = acos(-1d0)*sum(Sk*k*dk)/sum(Sk*k**2*dk)
+                    end associate
+                    if(rank == 0) write(*,'(A,A,A,I1,A,F8.4)') "  Model: ", trim(model_names(mod_idx)), &
+                        " dim=", d, " 2 x integral of R / corrL = ", length
+                    if(.not. abs(length - 1d0) < 5d-3) then
+                        if(rank == 0) write(*,*) "FAILED: wrong definition of corrL"
+                        all_tests_passed = .false.
+                    end if
+                    deallocate(test_rdf%kPoints, test_rdf%SkVec)
+                end do
+            end do
+        end do
+        test_rdf%hurst_nu = 0.5d0
+    end block
 
     ! -------------------------------------------------------------
     ! TEST 5: 1D, 2D, 3D Field Generation and Normalization
