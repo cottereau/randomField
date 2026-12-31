@@ -138,6 +138,7 @@ module type_MESH
             MESH_a%considerNeighbour = .true.
             MESH_a%init = .true.
             MESH_a%validProc = .true.
+            MESH_a%procStart(:) = 0d0
 
         end subroutine init_MESH
 
@@ -177,7 +178,7 @@ module type_MESH
 
                 if(unit <= 0) then
                     write(*,*) "ERROR!!! Inside show_MESH unit = ", unit
-                    stop("")
+                    stop ("")
                 end if
 
                 dblFmt = "T20,F15.5"
@@ -269,7 +270,7 @@ module type_MESH
 
                 if(unit <= 0) then
                     write(*,*) "ERROR!!! Inside show_MESHneigh unit = ", unit
-                    stop("")
+                    stop ("")
                 end if
 
                 nDim   = trim(numb2String(MESH_a%nDim))
