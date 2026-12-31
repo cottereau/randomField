@@ -44,7 +44,9 @@ compare_fortran_correlations   % the 8 correlation models, 2D and 3D
 Without `RF_FIELDS`, the first two read the data files of this folder. The other scripts below
 (`compare_correlations_1d_2d_3d`, `test_convergence_rates`, `validate_clt_and_errors`,
 `run_comprehensive_benchmark_...`) generate their own fields in MATLAB: they do not test the
-Fortran, and their Gaussian model is not defined as in the Fortran, which uses `exp(-pi r^2/corrL^2)`.
+Fortran. The spectra and correlations are in `rf_spectrum.m` and `rf_correlation.m`, with the same
+models and the same `corrL` as the Fortran (see the main README), except the Cosine model: one wave
+in the Fortran, isotropic waves in MATLAB. `rf_radial_average.m` averages over rings and shells.
 
 ### 2D Analysis:
 ```matlab

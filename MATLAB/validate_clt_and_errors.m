@@ -32,7 +32,7 @@ N_list_1d = round(N_base * factors_1d); % [512, 2048, 8192, 32768]
 max_r_1d = 3.0 * corrL_1d;
 max_lag_1d = round(max_r_1d / dx1);
 r_eval_1d = (0:max_lag_1d)' * dx1;
-R_theo_1d = exp(- (r_eval_1d / corrL_1d)); % Theoretical exponential
+R_theo_1d = rf_correlation(r_eval_1d, 'exponential', corrL_1d, 1, struct()); % Theoretical exponential
 
 n_repeats = 15; % Number of independent realizations per point
 rmse_1d_mean = zeros(size(N_list_1d));
@@ -46,7 +46,7 @@ for i = 1:length(N_list_1d)
     kmag = abs(kx) * dk;
     
     % 1D Exponential PSD
-    Sk = (corrL_1d / pi) ./ (1.0 + (kmag * corrL_1d).^2);
+    Sk = rf_spectrum(kmag, 'exponential', corrL_1d, 1, struct());
     
     errors = zeros(n_repeats, 1);
     for rep = 1:n_repeats
@@ -107,7 +107,7 @@ for i = 1:length(N_list_2d)
     K_mag = sqrt(KX.^2 + KY.^2) * dk;
     
     % 2D Gaussian PSD
-    Sk2 = (corrL_2d^2 / (4*pi)) * exp(- (K_mag * corrL_2d / 2.0).^2);
+    Sk2 = rf_spectrum(K_mag, 'gaussian', corrL_2d, 2, struct());
     
     errors_2d = zeros(n_rep_2d, 1);
     for rep = 1:n_rep_2d
@@ -128,19 +128,10 @@ for i = 1:length(N_list_2d)
         
         % Radial average
         Dist = sqrt((LX * dx2).^2 + (LY * dx2).^2);
-        r_edges = 0:dx2:max_r_2d;
-        r_cents = [0, (r_edges(1:end-1) + r_edges(2:end)) / 2];
-        R_rad = zeros(size(r_cents));
-        R_rad(1) = 1.0;
-        for k = 2:length(r_cents)
-            mask = (Dist >= r_edges(k-1)) & (Dist < r_edges(k));
-            if any(mask(:)); R_rad(k) = mean(R_map(mask)); else; R_rad(k) = NaN; end
-        end
-        nan_m = isnan(R_rad);
-        if any(nan_m); R_rad(nan_m) = interp1(r_cents(~nan_m), R_rad(~nan_m), r_cents(nan_m), 'linear', 'extrap'); end
+        [r_cents, R_rad] = rf_radial_average(Dist, R_map, dx2, max_lag_2d);
         
         % Theoretical Gaussian
-        R_theo_2d = exp(- (r_cents / corrL_2d).^2);
+        R_theo_2d = rf_correlation(r_cents, 'gaussian', corrL_2d, 2, struct());
         
         errors_2d(rep) = sqrt(mean((R_rad(:) - R_theo_2d(:)).^2));
     end
@@ -180,7 +171,7 @@ kx3 = (0:N3-1); kx3(kx3 > N3/2) = kx3(kx3 > N3/2) - N3;
 K_mag3 = sqrt(KX3.^2 + KY3.^2 + KZ3.^2) * dk3;
 
 % 3D Exponential PSD
-Sk3 = (corrL_3d^3 / pi^2) ./ ((1.0 + (K_mag3 * corrL_3d).^2).^2);
+Sk3 = rf_spectrum(K_mag3, 'exponential', corrL_3d, 3, struct());
 
 M_total = 64;
 fprintf('  Generating a pool of %d independent 3D realizations (%dx%dx%d)...\n', M_total, N3, N3, N3);
@@ -191,7 +182,6 @@ lag_idx3 = -max_lag_3d:max_lag_3d;
 W3 = (N3 - abs(LX3)) .* (N3 - abs(LY3)) .* (N3 - abs(LZ3));
 W3(W3 <= 0) = 1;
 Dist3 = sqrt((LX3 * dx3).^2 + (LY3 * dx3).^2 + (LZ3 * dx3).^2);
-r_cents3 = [0, (0.5:max_lag_3d) * dx3];
 
 for m = 1:M_total
     u = real(ifftn(fftn(randn(N3, N3, N3)) .* sqrt(Sk3)));
@@ -203,11 +193,7 @@ for m = 1:M_total
     
     sub_R = R_full(cx + lag_idx3, cx + lag_idx3, cx + lag_idx3) ./ (W3 * mean(u(:).^2));
     
-    R_sph = zeros(size(r_cents3)); R_sph(1) = 1.0;
-    for k = 2:length(r_cents3)
-        mask = (Dist3 >= (k-1.5)*dx3) & (Dist3 < (k-0.5)*dx3);
-        if any(mask(:)); R_sph(k) = mean(sub_R(mask)); end
-    end
+    [~, R_sph] = rf_radial_average(Dist3, sub_R, dx3, max_lag_3d);
     R_pool{m} = R_sph(:);
 end
 

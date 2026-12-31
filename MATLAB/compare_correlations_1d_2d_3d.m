@@ -99,7 +99,7 @@ max_lag_1d = round(N1 / 4); % Evaluate up to 1/4 of the domain for high sampling
 [r1d, R1d_emp] = measure_correlation_1d(u1d, dx1, max_lag_1d);
 
 % Theoretical curve
-R1d_theo = get_theoretical_correlation(r1d, model_1d, corrL_1d, 1, extra_1d);
+R1d_theo = rf_correlation(r1d, model_1d, corrL_1d, 1, extra_1d);
 R1d_theo = R1d_theo(:);
 R1d_emp  = R1d_emp(:);
 
@@ -127,7 +127,7 @@ fprintf('-----------------------------------------------------------------------
 max_lag_2d = round(N2 / 3);
 [r2d, R2d_radial, R2d_map, lags_x2, lags_y2, cuts_2d] = measure_correlation_2d(u2d, dx2, dy2, max_lag_2d);
 
-R2d_theo   = get_theoretical_correlation(r2d, model_2d, corrL_2d, 2, extra_2d);
+R2d_theo   = rf_correlation(r2d, model_2d, corrL_2d, 2, extra_2d);
 R2d_theo   = R2d_theo(:);
 R2d_radial = R2d_radial(:);
 
@@ -154,7 +154,7 @@ fprintf('-----------------------------------------------------------------------
 max_lag_3d = round(N3 / 3);
 [r3d, R3d_spherical, cuts_3d, slice_center_3d, lags_x3, lags_y3] = measure_correlation_3d(u3d, dx3, dy3, dz3, max_lag_3d);
 
-R3d_theo      = get_theoretical_correlation(r3d, model_3d, corrL_3d, 3, extra_3d);
+R3d_theo      = rf_correlation(r3d, model_3d, corrL_3d, 3, extra_3d);
 R3d_theo      = R3d_theo(:);
 R3d_spherical = R3d_spherical(:);
 
@@ -360,30 +360,8 @@ function [r, R_radial, R_map, lags_x, lags_y, cuts] = measure_correlation_2d(u, 
     [X_dist, Y_dist] = meshgrid(lags_x, lags_y);
     Dist = sqrt(X_dist.^2 + Y_dist.^2);
     
-    dr = min(dx, dy);
-    max_r = max_lag * dr;
-    r_edges = 0:dr:max_r;
-    r = (r_edges(1:end-1) + r_edges(2:end)) / 2;
-    r = [0, r];
-    
-    R_radial = zeros(size(r));
-    R_radial(1) = 1.0; % By definition at lag 0
-    
-    for k = 2:length(r)
-        mask = (Dist >= r_edges(k-1)) & (Dist < r_edges(k));
-        if any(mask(:))
-            R_radial(k) = mean(R_map(mask));
-        else
-            R_radial(k) = NaN;
-        end
-    end
-    
-    % Interpolate any empty NaNs
-    nan_idx = isnan(R_radial);
-    if any(nan_idx)
-        R_radial(nan_idx) = interp1(r(~nan_idx), R_radial(~nan_idx), r(nan_idx), 'linear', 'extrap');
-    end
-    
+    [r, R_radial] = rf_radial_average(Dist, R_map, min(dx, dy), max_lag);
+
     % Directional cuts
     idx_zero_y = find(lag_y_idx == 0);
     idx_zero_x = find(lag_x_idx == 0);
@@ -438,28 +416,8 @@ function [r, R_spherical, cuts, slice_center, lags_x, lags_y] = measure_correlat
     % 3D distances for the spherical average
     Dist3D = sqrt((LX * dx).^2 + (LY * dy).^2 + (LZ * dz).^2);
     
-    dr = min([dx, dy, dz]);
-    max_r = max_lag * dr;
-    r_edges = 0:dr:max_r;
-    r = [0, (r_edges(1:end-1) + r_edges(2:end)) / 2];
-    
-    R_spherical = zeros(size(r));
-    R_spherical(1) = 1.0;
-    
-    for k = 2:length(r)
-        mask = (Dist3D >= r_edges(k-1)) & (Dist3D < r_edges(k));
-        if any(mask(:))
-            R_spherical(k) = mean(sub_R(mask));
-        else
-            R_spherical(k) = NaN;
-        end
-    end
-    
-    nan_idx = isnan(R_spherical);
-    if any(nan_idx)
-        R_spherical(nan_idx) = interp1(r(~nan_idx), R_spherical(~nan_idx), r(nan_idx), 'linear', 'extrap');
-    end
-    
+    [r, R_spherical] = rf_radial_average(Dist3D, sub_R, min([dx, dy, dz]), max_lag);
+
     % 3D cuts
     pos_idx = max_lag + 1;
     cuts.r_x = (0:max_lag) * dx;
@@ -470,210 +428,6 @@ function [r, R_spherical, cuts, slice_center, lags_x, lags_y] = measure_correlat
     
     cuts.r_z = (0:max_lag) * dz;
     cuts.R_z = squeeze(sub_R(pos_idx, pos_idx, pos_idx:end));
-end
-
-
-%% =========================================================================
-%% ANALYTICAL THEORETICAL CORRELATION FUNCTIONS
-%% =========================================================================
-
-function R_theo = get_theoretical_correlation(r, model_name, corrL, nDim, extra)
-    % Returns the exact theoretical autocorrelation function for the model and dimension
-    r = r(:)';
-    switch lower(model_name)
-        case 'gaussian'
-            % In the Fortran code: SkVec ~ exp(- (k*corrL)^2 / 8)
-            % The normalized inverse transform gives R(r) = exp(- 2 * (r / corrL)^2)
-            R_theo = exp(- 2.0 * (r ./ corrL).^2);
-            
-        case 'exponential'
-            % C(r) = exp(- a * r / corrL)
-            switch nDim
-                case 1; a = 2.0;
-                case 2; a = sqrt(2.0);
-                case 3; a = 6.0^(1/3);
-                otherwise; a = 1.0;
-            end
-            R_theo = exp(- a * r ./ corrL);
-            
-        case 'karman'
-            % von Karman: R(r) = (2^(1-nu) / Gamma(nu)) * (a*r/L)^nu * K_nu(a*r/L)
-            nu = 0.5;
-            if isfield(extra, 'nu'); nu = extra.nu; end
-            switch nDim
-                case 1; a = 2.0 * sqrt(pi) * exp(gammaln(nu + 0.5) - gammaln(nu));
-                case 2; a = 2.0 * sqrt(nu);
-                case 3; a = (6.0 * sqrt(pi) * exp(gammaln(nu + 1.5) - gammaln(nu)))^(1/3);
-                otherwise; a = 1.0;
-            end
-            
-            z = (a .* r) ./ corrL;
-            R_theo = zeros(size(r));
-            R_theo(z < 1e-6) = 1.0;
-            pos = z >= 1e-6;
-            
-            % Evaluation via besselk
-            prefactor = (2.0^(1.0 - nu)) / gamma(nu);
-            R_theo(pos) = prefactor .* (z(pos).^nu) .* besselk(nu, z(pos));
-            R_theo(isnan(R_theo) | isinf(R_theo)) = 0.0;
-            
-        case 'cos'
-            % Quasi-periodic cosine
-            R_theo = cos(2.0 * pi * r ./ corrL);
-            
-        case 'powerlaw'
-            % Power law
-            switch nDim
-                case 1; a = 2.0;
-                case 2; a = sqrt(2.0);
-                case 3; a = 6.0^(1/3);
-                otherwise; a = 1.0;
-            end
-            R_theo = 1.0 ./ (1.0 + (a .* r ./ corrL).^2).^1.5;
-            
-        case 'lowpass'
-            % Analytical sinc per dimension
-            switch nDim
-                case 1
-                    % Sinc 1D: sin(kmax*r)/(kmax*r)
-                    kmax = pi / corrL;
-                    z = kmax * r;
-                    R_theo = sinc(z / pi);
-                case 2
-                    % 2D: 2 * J1(kmax*r) / (kmax*r)
-                    kmax = 2.0 / corrL;
-                    z = kmax * r;
-                    R_theo = ones(size(r));
-                    pos = z > 1e-5;
-                    R_theo(pos) = 2.0 * besselj(1, z(pos)) ./ z(pos);
-                case 3
-                    % 3D: 3 * (sin(u) - u*cos(u)) / u^3
-                    kmax = 1.5 * pi / corrL;
-                    u = kmax * r;
-                    R_theo = ones(size(r));
-                    pos = u > 1e-5;
-                    R_theo(pos) = 3.0 * (sin(u(pos)) - u(pos).*cos(u(pos))) ./ (u(pos).^3);
-            end
-            
-        case 'triangular'
-            % Bartlett / Triangular in 1D
-            R_theo = max(0, 1.0 - r ./ corrL);
-            
-        case 'monodisperse'
-            % Percus-Yevick with Verlet-Weis: inverse transform of the analytical PSD
-            D = 1.0; eta = 0.25; use_vw = true;
-            if isfield(extra, 'D'); D = extra.D; end
-            if isfield(extra, 'eta'); eta = extra.eta; end
-            if isfield(extra, 'use_vw'); use_vw = extra.use_vw; end
-            
-            % Fourier-Bessel spectral integration for exact precision
-            k_pts = linspace(1e-4, 25.0 * pi / D, 1500);
-            dk = k_pts(2) - k_pts(1);
-            psd_vals = zeros(size(k_pts));
-            for idx = 1:length(k_pts)
-                psd_vals(idx) = eval_monodisperse_psd_matlab(k_pts(idx), nDim, eta, D, use_vw);
-            end
-            
-            R_theo = zeros(size(r));
-            for ir = 1:length(r)
-                rr = r(ir);
-                switch nDim
-                    case 1
-                        integrand = psd_vals .* cos(k_pts * rr) * 2.0;
-                    case 2
-                        integrand = psd_vals .* besselj(0, k_pts * rr) .* k_pts * (2.0*pi);
-                    case 3
-                        if rr < 1e-6
-                            sinc_term = ones(size(k_pts));
-                        else
-                            sinc_term = sin(k_pts * rr) ./ (k_pts * rr);
-                        end
-                        integrand = psd_vals .* sinc_term .* (k_pts.^2) * (4.0*pi);
-                end
-                R_theo(ir) = sum(integrand) * dk;
-            end
-            if R_theo(1) > 0
-                R_theo = R_theo / R_theo(1); % Normalization R(0) = 1
-            end
-            
-        otherwise
-            R_theo = exp(-r ./ corrL);
-    end
-end
-
-function phi = eval_monodisperse_psd_matlab(k, nDim, eta, D, use_vw)
-    % Evaluates the analytical Percus-Yevick + Verlet-Weis spectral density
-    R = D / 2.0;
-    if nDim == 3
-        eta_eff = eta;
-        D_eff = D;
-        if use_vw && eta > 0.05
-            eta_eff = eta * (1.0 - eta / 16.0);
-            D_eff = D * (eta_eff / eta)^(1.0/3.0);
-        end
-        R_eff = D_eff / 2.0;
-        rho_eff = 6.0 * eta_eff / (pi * D_eff^3);
-        
-        % Wertheim-Thiele coefficients
-        l1 = -(1.0 + 2.0*eta_eff)^2 / (1.0 - eta_eff)^4;
-        l2 = 6.0 * eta_eff * (1.0 + 0.5*eta_eff)^2 / (1.0 - eta_eff)^4;
-        c_val = -0.5 * eta_eff * (1.0 + 2.0*eta_eff)^2 / (1.0 - eta_eff)^4;
-        
-        u = k * D_eff;
-        if u < 1e-5
-            c_k = (4.0*pi*D_eff^3) * (l1/3.0 + l2/4.0 + c_val/6.0);
-            m_k = (4.0/3.0) * pi * R^3;
-        else
-            c_k = (4.0*pi / (k^3)) * ( ...
-                l1 * (sin(u) - u*cos(u)) + ...
-                l2 * (2.0*u*sin(u) - (u^2 - 2.0)*cos(u) - 2.0)/u + ...
-                c_val * ((4.0*u^3 - 24.0*u)*sin(u) - (u^4 - 12.0*u^2 + 24.0)*cos(u) + 24.0)/(u^3) );
-            m_k = (4.0 * pi / (k^3)) * (sin(k*R) - (k*R)*cos(k*R));
-        end
-        
-        S_py = 1.0 / max(1e-8, 1.0 - rho_eff * c_k);
-        S_tot = S_py;
-        
-        if use_vw && eta > 0.05
-            g_cs = (1.0 - 0.5*eta) / (1.0 - eta)^3;
-            g_py = (1.0 + 0.5*eta_eff) / (1.0 - eta_eff)^2;
-            A_vw = (g_cs - g_py) * D_eff;
-            mu = 24.0 * A_vw / D_eff;
-            denom = max(1e-8, mu^2 + k^2);
-            I_cos = (mu * cos(k * D_eff) - k * sin(k * D_eff)) / denom;
-            I_sin = (mu * sin(k * D_eff) + k * cos(k * D_eff)) / denom;
-            dh = (4.0 * pi * A_vw / k) * (D_eff * I_sin + (2.0*mu*I_cos + (mu^2 - k^2)*I_sin/k)/denom);
-            S_tot = max(1e-8, S_py + rho_eff * dh);
-        end
-        
-        rho_phys = 6.0 * eta / (pi * D^3);
-        phi = rho_phys * (m_k^2) * S_tot / ((2.0*pi)^3 * eta * (1.0 - eta));
-        
-    elseif nDim == 1
-        rho = eta / D;
-        u = k * D / 2.0;
-        if u < 1e-6
-            m_k = D;
-        else
-            m_k = D * sin(u) / u;
-        end
-        S_tot = (1.0 - eta^2) / max(1e-8, (1.0 - 2.0*eta*cos(k*D) + eta^2));
-        phi = rho * (m_k^2) * S_tot / (2.0 * pi * eta * (1.0 - eta));
-    else
-        % 2D Disks
-        rho = eta / (pi * R^2);
-        u = k * R;
-        if u < 1e-6
-            m_k = pi * R^2;
-            j1_term = R / 2.0;
-        else
-            m_k = 2.0 * pi * R * besselj(1, u) / k;
-            j1_term = besselj(1, 2.0*u) / (2.0*k);
-        end
-        c2d = - (1.0 + 2.0*eta) / (1.0 - eta)^3 * (2.0 * pi * R * j1_term);
-        S_tot = 1.0 / max(1e-8, 1.0 - rho * c2d);
-        phi = rho * (m_k^2) * S_tot / ((2.0*pi)^2 * eta * (1.0 - eta));
-    end
 end
 
 
@@ -693,7 +447,7 @@ function u = generate_synthetic_rf(nDim, N, L, model_name, corrL, extra)
             k_mag = abs(kx) * dk;
             
             % Evaluate the theoretical spectrum S(k)
-            Sk = eval_spectrum_nd(k_mag, nDim, model_name, corrL, extra);
+            Sk = rf_spectrum(k_mag, model_name, corrL, nDim, extra);
             
             % Linear filtering of real Gaussian white noise
             white_noise = randn(N, 1);
@@ -706,7 +460,7 @@ function u = generate_synthetic_rf(nDim, N, L, model_name, corrL, extra)
             [KX, KY] = meshgrid(kx, ky);
             K_mag = sqrt(KX.^2 + KY.^2) * dk;
             
-            Sk = eval_spectrum_nd(K_mag, nDim, model_name, corrL, extra);
+            Sk = rf_spectrum(K_mag, model_name, corrL, nDim, extra);
             
             white_noise = randn(N, N);
             U_k = fft2(white_noise) .* sqrt(Sk);
@@ -717,7 +471,7 @@ function u = generate_synthetic_rf(nDim, N, L, model_name, corrL, extra)
             [KX, KY, KZ] = meshgrid(kx, kx, kx);
             K_mag = sqrt(KX.^2 + KY.^2 + KZ.^2) * dk;
             
-            Sk = eval_spectrum_nd(K_mag, nDim, model_name, corrL, extra);
+            Sk = rf_spectrum(K_mag, model_name, corrL, nDim, extra);
             
             white_noise = randn(N, N, N);
             U_k = fftn(white_noise) .* sqrt(Sk);
@@ -728,48 +482,6 @@ function u = generate_synthetic_rf(nDim, N, L, model_name, corrL, extra)
     u = u - mean(u(:));
     std_u = std(u(:));
     if std_u > 1e-12; u = u / std_u; end
-end
-
-function Sk = eval_spectrum_nd(k_mag, nDim, model_name, corrL, extra)
-    % Evaluates the analytical power spectrum S(k)
-    switch lower(model_name)
-        case 'gaussian'
-            Sk = (corrL^nDim) * exp(-(k_mag .* corrL).^2 / 8.0);
-        case 'exponential'
-            switch nDim
-                case 1; a = 2.0; Sk = (corrL / (2.0*pi)) ./ (1.0 + (k_mag*corrL/a).^2);
-                case 2; a = sqrt(2.0); Sk = (corrL^2 / (4.0*pi)) ./ ((1.0 + (k_mag*corrL/a).^2).^1.5);
-                case 3; a = 6.0^(1/3); Sk = (corrL^3 / (6.0*pi^2)) ./ ((1.0 + (k_mag*corrL/a).^2).^2.0);
-            end
-        case 'karman'
-            nu = 0.5; if isfield(extra, 'nu'); nu = extra.nu; end
-            switch nDim
-                case 1
-                    a = 2.0 * sqrt(pi) * exp(gammaln(nu + 0.5) - gammaln(nu));
-                    Sk = (corrL / (2.0*pi)) ./ ((1.0 + (k_mag*corrL/a).^2).^(nu + 0.5));
-                case 2
-                    a = 2.0 * sqrt(nu);
-                    Sk = (corrL^2 / (4.0*pi)) ./ ((1.0 + (k_mag*corrL/a).^2).^(nu + 1.0));
-                case 3
-                    a = (6.0 * sqrt(pi) * exp(gammaln(nu + 1.5) - gammaln(nu)))^(1/3);
-                    Sk = (corrL^3 / (6.0*pi^2)) ./ ((1.0 + (k_mag*corrL/a).^2).^(nu + 1.5));
-            end
-        case 'cos'
-            k0 = 2.0 * pi / corrL;
-            sigma_k = 0.1 * k0;
-            Sk = exp(-((k_mag - k0).^2) / (2.0 * sigma_k^2));
-        case 'monodisperse'
-            D = 1.0; eta = 0.25; use_vw = true;
-            if isfield(extra, 'D'); D = extra.D; end
-            if isfield(extra, 'eta'); eta = extra.eta; end
-            if isfield(extra, 'use_vw'); use_vw = extra.use_vw; end
-            Sk = zeros(size(k_mag));
-            for i = 1:numel(k_mag)
-                Sk(i) = eval_monodisperse_psd_matlab(k_mag(i), nDim, eta, D, use_vw);
-            end
-        otherwise
-            Sk = (corrL^nDim) * exp(-(k_mag .* corrL).^2 / 8.0);
-    end
 end
 
 function l = estimate_correlation_length(r, R)

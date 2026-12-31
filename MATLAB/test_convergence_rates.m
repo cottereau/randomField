@@ -47,7 +47,7 @@ for idx = 1:length(N_list_1d)
         u = generate_rf_1d(N, L, model_1d, corrL_1d, extra_1d);
         max_lag = round(N / 8);
         [r_lags, R_emp] = measure_corr_1d(u, dx1, max_lag);
-        R_theo = get_theo_corr(r_lags, model_1d, corrL_1d, 1, extra_1d);
+        R_theo = rf_correlation(r_lags, model_1d, corrL_1d, 1, extra_1d);
         rmse_runs(r) = sqrt(mean((R_emp(:) - R_theo(:)).^2));
     end
     rmse_1d(idx) = mean(rmse_runs);
@@ -82,7 +82,7 @@ for idx = 1:length(N_list_2d)
         u = generate_rf_2d(N, L, model_2d, corrL_2d, extra_2d);
         max_lag = round(N / 4);
         [r_lags, R_radial] = measure_corr_2d(u, dx2, dx2, max_lag);
-        R_theo = get_theo_corr(r_lags, model_2d, corrL_2d, 2, extra_2d);
+        R_theo = rf_correlation(r_lags, model_2d, corrL_2d, 2, extra_2d);
         rmse_runs(r) = sqrt(mean((R_radial(:) - R_theo(:)).^2));
     end
     rmse_2d(idx) = mean(rmse_runs);
@@ -123,19 +123,22 @@ for m = 1:n_total_realiz
     R_cube_pool{m} = R_sph(:);
 end
 
-R3d_theo = get_theo_corr(r3d, model_3d, corrL_3d, 3, extra_3d);
+R3d_exact = rf_correlation(r3d, model_3d, corrL_3d, 3, extra_3d);
+% The fields have only the wavenumbers of the mesh (4.5 points per sphere). This error does not
+% decrease with M, so the reference is the exact correlation of the fields on this mesh.
+kx = (0:N3-1); kx(kx > N3/2) = kx(kx > N3/2) - N3;
+[KX, KY, KZ] = meshgrid(kx, kx, kx);
+R_mesh = real(ifftn(rf_spectrum(sqrt(KX.^2 + KY.^2 + KZ.^2) * 2*pi/L3, model_3d, corrL_3d, 3, extra_3d)));
+[~, R3d_theo] = rf_radial_average(sqrt(KX.^2 + KY.^2 + KZ.^2) * dx3, R_mesh / R_mesh(1), dx3, max_lag_3d);
 R3d_theo = R3d_theo(:);
+fprintf('  Error of the mesh (not statistical): RMSE = %.4e\n', sqrt(mean((R3d_theo - R3d_exact(:)).^2)));
 
 for idx = 1:length(M_list)
     M = M_list(idx);
-    % Combine the first M realizations
-    R_mean = zeros(size(R3d_theo));
-    for m = 1:M
-        R_mean = R_mean + R_cube_pool{m};
-    end
-    R_mean = R_mean / M;
-    
-    rmse_3d(idx) = sqrt(mean((R_mean - R3d_theo).^2));
+    % Mean of M realizations; the error is averaged over all the groups of M of the pool
+    pool = reshape([R_cube_pool{:}], numel(R3d_theo), M, []);
+    err  = reshape(mean(pool, 2), numel(R3d_theo), []) - R3d_theo;
+    rmse_3d(idx) = mean(sqrt(mean(err.^2, 1)));
     fprintf('  Ensemble M = %2d realizations (factor x%2d): RMSE = %.4e\n', M, M, rmse_3d(idx));
 end
 
@@ -215,16 +218,7 @@ function [r, R_radial] = measure_corr_2d(u, dx, dy, max_lag)
     R_map = R_full(cy + lag_y, cx + lag_x) ./ (W * var_u);
     [X_d, Y_d] = meshgrid(lag_x * dx, lag_y * dy);
     Dist = sqrt(X_d.^2 + Y_d.^2);
-    dr = min(dx, dy);
-    r_edges = 0:dr:(max_lag * dr);
-    r = [0, (r_edges(1:end-1) + r_edges(2:end)) / 2];
-    R_radial = zeros(size(r)); R_radial(1) = 1.0;
-    for k = 2:length(r)
-        mask = (Dist >= r_edges(k-1)) & (Dist < r_edges(k));
-        if any(mask(:)); R_radial(k) = mean(R_map(mask)); else; R_radial(k) = NaN; end
-    end
-    nan_idx = isnan(R_radial);
-    if any(nan_idx); R_radial(nan_idx) = interp1(r(~nan_idx), R_radial(~nan_idx), r(nan_idx), 'linear', 'extrap'); end
+    [r, R_radial] = rf_radial_average(Dist, R_map, min(dx, dy), max_lag);
 end
 
 function [r, R_sph] = measure_corr_3d(u, dx, dy, dz, max_lag)
@@ -240,23 +234,14 @@ function [r, R_sph] = measure_corr_3d(u, dx, dy, dz, max_lag)
     W = (Nx - abs(LX)) .* (Ny - abs(LY)) .* (Nz - abs(LZ)); W(W <= 0) = 1;
     sub_R = R_full(cy + lag_x, cx + lag_x, cz + lag_x) ./ (W * var_u);
     Dist3D = sqrt((LX * dx).^2 + (LY * dy).^2 + (LZ * dz).^2);
-    dr = min([dx, dy, dz]);
-    r_edges = 0:dr:(max_lag * dr);
-    r = [0, (r_edges(1:end-1) + r_edges(2:end)) / 2];
-    R_sph = zeros(size(r)); R_sph(1) = 1.0;
-    for k = 2:length(r)
-        mask = (Dist3D >= r_edges(k-1)) & (Dist3D < r_edges(k));
-        if any(mask(:)); R_sph(k) = mean(sub_R(mask)); else; R_sph(k) = NaN; end
-    end
-    nan_idx = isnan(R_sph);
-    if any(nan_idx); R_sph(nan_idx) = interp1(r(~nan_idx), R_sph(~nan_idx), r(nan_idx), 'linear', 'extrap'); end
+    [r, R_sph] = rf_radial_average(Dist3D, sub_R, min([dx, dy, dz]), max_lag);
 end
 
 function u = generate_rf_1d(N, L, model, corrL, extra)
     dk = 2.0 * pi / L;
     kx = (0:N-1)'; kx(kx > N/2) = kx(kx > N/2) - N;
     k_mag = abs(kx) * dk;
-    Sk = eval_sk(k_mag, 1, model, corrL, extra);
+    Sk = rf_spectrum(k_mag, model, corrL, 1, extra);
     u = real(ifft(fft(randn(N, 1)) .* sqrt(Sk)));
     u = (u - mean(u)) / std(u);
 end
@@ -266,7 +251,7 @@ function u = generate_rf_2d(N, L, model, corrL, extra)
     kx = (0:N-1); kx(kx > N/2) = kx(kx > N/2) - N;
     [KX, KY] = meshgrid(kx, kx);
     K_mag = sqrt(KX.^2 + KY.^2) * dk;
-    Sk = eval_sk(K_mag, 2, model, corrL, extra);
+    Sk = rf_spectrum(K_mag, model, corrL, 2, extra);
     u = real(ifft2(fft2(randn(N, N)) .* sqrt(Sk)));
     u = (u - mean(u(:))) / std(u(:));
 end
@@ -276,108 +261,7 @@ function u = generate_rf_3d(N, L, model, corrL, extra)
     kx = (0:N-1); kx(kx > N/2) = kx(kx > N/2) - N;
     [KX, KY, KZ] = meshgrid(kx, kx, kx);
     K_mag = sqrt(KX.^2 + KY.^2 + KZ.^2) * dk;
-    Sk = eval_sk(K_mag, 3, model, corrL, extra);
+    Sk = rf_spectrum(K_mag, model, corrL, 3, extra);
     u = real(ifftn(fftn(randn(N, N, N)) .* sqrt(Sk)));
     u = (u - mean(u(:))) / std(u(:));
-end
-
-function Sk = eval_sk(k_mag, nDim, model, corrL, extra)
-    switch lower(model)
-        case 'exponential'
-            switch nDim
-                case 1; a = 2.0; Sk = (corrL / (2*pi)) ./ (1.0 + (k_mag*corrL/a).^2);
-                case 2; a = sqrt(2); Sk = (corrL^2 / (4*pi)) ./ ((1.0 + (k_mag*corrL/a).^2).^1.5);
-                case 3; a = 6^(1/3); Sk = (corrL^3 / (6*pi^2)) ./ ((1.0 + (k_mag*corrL/a).^2).^2.0);
-            end
-        case 'karman'
-            nu = 0.5; if isfield(extra, 'nu'); nu = extra.nu; end
-            switch nDim
-                case 1
-                    a = 2.0 * sqrt(pi) * exp(gammaln(nu + 0.5) - gammaln(nu));
-                    Sk = (corrL / (2*pi)) ./ ((1.0 + (k_mag*corrL/a).^2).^(nu + 0.5));
-                case 2
-                    a = 2.0 * sqrt(nu);
-                    Sk = (corrL^2 / (4*pi)) ./ ((1.0 + (k_mag*corrL/a).^2).^(nu + 1.0));
-                case 3
-                    a = (6.0 * sqrt(pi) * exp(gammaln(nu + 1.5) - gammaln(nu)))^(1/3);
-                    Sk = (corrL^3 / (6*pi^2)) ./ ((1.0 + (k_mag*corrL/a).^2).^(nu + 1.5));
-            end
-        case 'monodisperse'
-            D = extra.D; eta = extra.eta;
-            % 3D Percus-Yevick
-            R_sph = D / 2.0;
-            eta_w = eta * (1.0 - eta / 16.0);
-            D_w = D * (eta_w / eta)^(1/3);
-            rho_w = 6.0 * eta_w / (pi * D_w^3);
-            l1 = -(1.0 + 2.0*eta_w)^2 / (1.0 - eta_w)^4;
-            l2 = 6.0 * eta_w * (1.0 + 0.5*eta_w)^2 / (1.0 - eta_w)^4;
-            c_val = -0.5 * eta_w * (1.0 + 2.0*eta_w)^2 / (1.0 - eta_w)^4;
-            Sk = zeros(size(k_mag));
-            for i = 1:numel(k_mag)
-                k = k_mag(i);
-                u = k * D_w;
-                if u < 1e-5
-                    c_k = (4.0*pi*D_w^3) * (l1/3.0 + l2/4.0 + c_val/6.0);
-                    m_k = (4.0/3.0) * pi * R_sph^3;
-                else
-                    c_k = (4.0*pi / (k^3)) * ( ...
-                        l1 * (sin(u) - u*cos(u)) + ...
-                        l2 * (2.0*u*sin(u) - (u^2 - 2.0)*cos(u) - 2.0)/u + ...
-                        c_val * ((4.0*u^3 - 24.0*u)*sin(u) - (u^4 - 12.0*u^2 + 24.0)*cos(u) + 24.0)/(u^3) );
-                    m_k = (4.0 * pi / (k^3)) * (sin(k*R_sph) - (k*R_sph)*cos(k*R_sph));
-                end
-                S_py = 1.0 / max(1e-8, 1.0 - rho_w * c_k);
-                g_cs = (1.0 - 0.5*eta) / (1.0 - eta)^3;
-                g_py = (1.0 + 0.5*eta_w) / (1.0 - eta_w)^2;
-                A_vw = (g_cs - g_py) * D_w;
-                mu = 24.0 * A_vw / D_w;
-                denom = max(1e-8, mu^2 + k^2);
-                I_cos = (mu * cos(k * D_w) - k * sin(k * D_w)) / denom;
-                I_sin = (mu * sin(k * D_w) + k * cos(k * D_w)) / denom;
-                dh = (4.0 * pi * A_vw / k) * (D_w * I_sin + (2.0*mu*I_cos + (mu^2 - k^2)*I_sin/k)/denom);
-                S_tot = max(1e-8, S_py + rho_w * dh);
-                rho_p = 6.0 * eta / (pi * D^3);
-                Sk(i) = rho_p * (m_k^2) * S_tot / ((2*pi)^3 * eta * (1.0 - eta));
-            end
-        otherwise
-            Sk = (corrL^nDim) * exp(-(k_mag .* corrL).^2 / 8.0);
-    end
-end
-
-function R_theo = get_theo_corr(r, model, corrL, nDim, extra)
-    r = r(:);
-    switch lower(model)
-        case 'exponential'
-            switch nDim
-                case 1; a = 2.0;
-                case 2; a = sqrt(2.0);
-                case 3; a = 6.0^(1/3);
-            end
-            R_theo = exp(- a * r / corrL);
-        case 'karman'
-            nu = extra.nu;
-            switch nDim
-                case 1; a = 2.0 * sqrt(pi) * exp(gammaln(nu + 0.5) - gammaln(nu));
-                case 2; a = 2.0 * sqrt(nu);
-                case 3; a = (6.0 * sqrt(pi) * exp(gammaln(nu + 1.5) - gammaln(nu)))^(1/3);
-            end
-            z = (a * r) / corrL;
-            R_theo = zeros(size(r));
-            R_theo(z < 1e-6) = 1.0;
-            pos = z >= 1e-6;
-            pref = (2.0^(1.0 - nu)) / gamma(nu);
-            R_theo(pos) = pref * (z(pos).^nu) .* besselk(nu, z(pos));
-        case 'monodisperse'
-            D = extra.D; eta = extra.eta;
-            k_pts = linspace(1e-4, 25.0 * pi / D, 1000);
-            dk = k_pts(2) - k_pts(1);
-            Sk_pts = eval_sk(k_pts, 3, 'monodisperse', corrL, extra);
-            R_theo = zeros(size(r));
-            for ir = 1:length(r)
-                rr = r(ir);
-                if rr < 1e-6; sinc_t = ones(size(k_pts)); else; sinc_t = sin(k_pts * rr) ./ (k_pts * rr); end
-                R_theo(ir) = sum(Sk_pts .* sinc_t .* (k_pts.^2) * (4.0*pi)) * dk;
-            end
-            if R_theo(1) > 0; R_theo = R_theo / R_theo(1); end
-    end
 end

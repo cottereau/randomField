@@ -4,6 +4,7 @@
 %   setenv('RF_FIELDS', '../build'); compare_fortran_correlations
 
 models = {'gaussian','cosine','karman','exponential','powerlaw','lowpass','triangular','monodisperse'};
+corrL = [10 15 12]; % as in tests/check_models.f90
 for nd = 2:3
     file = fullfile(getenv('RF_FIELDS'), sprintf('all_models_%dd', nd), sprintf('fortran_fields_%dd.h5', nd));
     figure('Name', sprintf('Fortran correlations %dD', nd), 'Position', [100 100 1400 700]);
@@ -13,6 +14,12 @@ for nd = 2:3
         lag = h5read(file, [g '/lag']);        % one column per direction
         R   = h5read(file, [g '/measured']);
         Rex = h5read(file, [g '/exact']);
+        if ~any(strcmp(models{m}, {'cosine', 'monodisperse'})) % same formulas in MATLAB and Fortran?
+            for d = 1:nd
+                Rm = rf_correlation(lag(:,d), models{m}, corrL(d), nd, struct('nu', 1.5));
+                assert(max(abs(Rm - Rex(:,d))) < 1e-4, 'rf_correlation differs from the Fortran: %s', models{m});
+            end
+        end
         err = R(:) - Rex(:);
         fprintf('    %-12s %7.4f  %7.4f\n', models{m}, sqrt(mean(err.^2)), max(abs(err)));
 
