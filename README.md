@@ -81,19 +81,33 @@ Other options: `-DRF_LOG=ON` writes one log file per process; `-DCMAKE_BUILD_TYP
 
 ## Definition of the correlation length
 
-`corrL` is given for each direction, in the units of the coordinates. For the Gaussian model:
+`corrL` ($\ell_c$) is given for each direction, in the units of the coordinates. It is the
+integral of the correlation $R$ along that axis, which is twice the integral from 0 because $R$
+is symmetric:
 
-```
-R(x, y, z) = exp( -pi [ (x/corrL_x)^2 + (y/corrL_y)^2 + (z/corrL_z)^2 ] )
+```math
+\ell_c = \int_{-\infty}^{+\infty} R(r)\,\mathrm{d}r = 2\int_{0}^{+\infty} R(r)\,\mathrm{d}r
 ```
 
-So `corrL` is the integral of R from -infinity to +infinity along each axis. The same field
-gives other numbers under other definitions: 0.5 `corrL` for the integral from 0 to infinity,
-and 0.56 `corrL` for the distance where R = 1/e.
+For the Gaussian model:
+
+```math
+R(x,y,z) = \exp\left(-\pi\left[\frac{x^2}{\ell_{c,x}^2}+\frac{y^2}{\ell_{c,y}^2}+\frac{z^2}{\ell_{c,z}^2}\right]\right)
+```
+
+The definition is the same for all the models, in 1D, 2D and 3D, with two exceptions: the Cosine
+model, which has no finite integral, and the Monodisperse model, where `corrL` is only the unit
+of the sphere diameter `sphere_D`.
+
+The same Gaussian field gives other numbers under other definitions: 0.5 `corrL` for the integral
+from 0 to infinity, and 0.56 `corrL` for the distance where $R = 1/e$.
 
 > **Results from older versions.** The FFT method (`method 4`, the one SEM uses) produced fields
 > with about 1.8 times the requested correlation length. Asking for 5 m gave about 9 m. This is
 > corrected: if you were halving the input to compensate, enter the true value now.
+>
+> The Exponential, von Karman, Power Law, Low-Pass and Triangular models used other definitions of
+> `corrL` in some dimensions (between 0.8 and 2 times the present one, depending on the model).
 
 ## Options
 
